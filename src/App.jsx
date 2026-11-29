@@ -8763,10 +8763,10 @@ function armarPlanilla(datos, manual, desde) {
   const man = {};
   (manual || []).forEach((m) => { if (m.fecha) man[m.fecha] = m; });
   const secciones = MANUAL_SECCIONES.map((s) => {
-    const extra = [...new Set(fechas.flatMap((f) => Object.keys(man[f]?.[s.key] || {})))]
-      .filter((e) => !s.especies.includes(e) && fechas.some((f) => num(man[f]?.[s.key]?.[e]) > 0));
-    const esps = [...s.especies, ...extra];
+    // Solo las especies con algún dato (> 0) en la semana, en el orden fijo.
     const valor = (f, e) => num(man[f]?.[s.key]?.[e]);
+    const todas = [...new Set([...s.especies, ...fechas.flatMap((f) => Object.keys(man[f]?.[s.key] || {}))])];
+    const esps = todas.filter((e) => fechas.some((f) => valor(f, e) > 0));
     return { ...s, esps, valor, total: (f) => esps.reduce((t, e) => t + valor(f, e), 0) };
   });
 
@@ -8983,8 +8983,9 @@ function TablaPlanilla({ datos, manual, desde, onDia, diaSel }) {
 }
 
 // Formulario de ingreso manual diario (cargas de túnel, fruta fresca, producción y logística).
-function FormularioDatosDia({ fecha, setFecha }) {
-  const [lista, saveLista, loading] = useReporteManual();
+// Recibe la MISMA lista que usa la planilla (desde ReporteSemanalScreen), así
+// al guardar la planilla se actualiza al instante, sin esperar al Sheet.
+function FormularioDatosDia({ fecha, setFecha, lista, saveLista, loading }) {
   const [form, setForm] = useState({});
   const [toast, setToast] = useState(null);
 
@@ -9044,7 +9045,7 @@ function ReporteSemanalScreen({ onBack }) {
   const lavado = useAreaCierres("lavado");
   const seleccion = useAreaCierres("seleccion");
   const envasado = useAreaCierres("envasado");
-  const [manual] = useReporteManual();
+  const [manual, saveManual, loadingManual] = useReporteManual();
   const [offset, setOffset] = useState(0);
   const [fecha, setFecha] = useState(today());
   const semana = semanaDe(sumarDias(today(), offset * 7));
@@ -9068,7 +9069,7 @@ function ReporteSemanalScreen({ onBack }) {
             <TablaPlanilla datos={datos} manual={manual} desde={semana.desde} onDia={(f) => { setFecha(f); document.getElementById("datos-dia")?.scrollIntoView({ behavior: "smooth" }); }} diaSel={fecha} />
           )}
         </Card>
-        <div id="datos-dia"><FormularioDatosDia fecha={fecha} setFecha={setFecha} /></div>
+        <div id="datos-dia"><FormularioDatosDia fecha={fecha} setFecha={setFecha} lista={manual} saveLista={saveManual} loading={loadingManual} /></div>
       </div>
     </div>
   );
