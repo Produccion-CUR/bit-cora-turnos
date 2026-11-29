@@ -8735,11 +8735,10 @@ function armarPlanilla(datos, manual, desde) {
   };
   const tipos = TIPOS_PROCESO.map((tipo) => {
     const delTipo = Object.values(filas).filter((f) => f.tipo === tipo);
-    // En "Selección" siempre se muestran las 5 especies; en Spot y Apertura,
-    // solo las que tuvieron proceso en la semana.
+    // Solo se muestran las especies que tuvieron proceso en la semana.
     const conDatos = [...new Set(delTipo.map((f) => f.esp))];
     const orden = (e) => { const i = [...ESPECIES_PLANILLA, "Mix"].indexOf(e); return i < 0 ? 99 : i; };
-    const especies = [...new Set([...(tipo === "Selección" ? ESP_FIJAS_PLANILLA : []), ...conDatos])]
+    const especies = [...new Set(conDatos)]
       .sort((a, b) => orden(a) - orden(b) || a.localeCompare(b));
     const grupos = especies.map((esp) => {
       const rows = delTipo.filter((f) => f.esp === esp)
