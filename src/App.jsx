@@ -978,12 +978,17 @@ function serieDiariaTipo(registros, desde, hasta, tipo) {
   return { tipo, ing: tot.ing, apr: tot.apr, rend: tot.ing ? tot.apr / tot.ing : null, diarioIng, diarioRend };
 }
 let TIPOS_PROCESO_MOD = [];
-function tipoDeProceso(lineaKey, proceso) {
+// Tipo VIGENTE definido en la base (lista "tipos-proceso" o procesos
+// agregados). null si el proceso no tiene tipo definido en ninguna parte.
+function tipoDefinido(lineaKey, proceso) {
   const o = TIPOS_PROCESO_MOD.find((x) => x.lineaKey === lineaKey && x.proceso === proceso);
   if (o && TIPOS_PROCESO.includes(o.tipo)) return o.tipo;
   const e = PROCESOS_EXTRA_MOD.find((p) => p.lineaKey === lineaKey && p.proceso === proceso);
   if (e && TIPOS_PROCESO.includes(e.tipo)) return e.tipo;
-  return "Selección";
+  return null;
+}
+function tipoDeProceso(lineaKey, proceso) {
+  return tipoDefinido(lineaKey, proceso) || "Selección";
 }
 
 // Kg ingresados/aprobados de UN registro de Selección, separados por línea +
@@ -1001,7 +1006,11 @@ function kgPorProcesoEspecie(r) {
       if (!proceso || (!ing && !apr)) return;
       // El tipo se guarda al elegir el proceso en el Inicio de turno; los registros
       // antiguos no lo tienen y toman el tipo vigente de la base.
-      const tipo = r[`linea_${l.key}_tipo${sufijoEspecie(s)}`] || tipoDeProceso(l.key, proceso);
+      // Manda el tipo vigente de la base: si después se corrige un proceso
+      // (p. ej. de Selección a Spot), los cierres antiguos también cambian.
+      // La copia guardada en el registro se usa solo si el proceso ya no
+      // tiene tipo definido en la base.
+      const tipo = tipoDefinido(l.key, proceso) || r[`linea_${l.key}_tipo${sufijoEspecie(s)}`] || "Selección";
       out.push({ lineaKey: l.key, linea: l.label, proceso, tipo, especie: especieDeProceso(l.key, proceso), ing, apr });
     });
   });
@@ -1378,7 +1387,7 @@ function especieDisplay(entry) {
 function procesoDisplay(entry) {
   if (!entry || entry.especie === "LAVADO") return entry?.especie || "";
   if (entry.lineaKey === "envasadora") return especieDisplay(entry);
-  const tipo = entry.tipoProceso || tipoDeProceso(entry.lineaKey, entry.especie);
+  const tipo = tipoDefinido(entry.lineaKey, entry.especie) || entry.tipoProceso || "Selección";
   return tipo && tipo !== "Selección" ? `${entry.especie || "—"} (${tipo})` : (entry.especie || "—");
 }
 
