@@ -714,6 +714,7 @@ const TIPOS_BANDEJA = [
   { key: "bmec", label: "Bandeja Mecanizada", factor: 100 },
   { key: "b053", label: "Bandejas 053 (Bandeja 3/4)", factor: 55 },
   { key: "bproc", label: "Bandeja de proceso", factor: 50 },
+  { key: "mtpr522", label: "Bandejas MTPR522 (4 Kgs)", factor: 240 },
   { key: "totes", label: "Totes", factor: 80 },
   { key: "bins", label: "Bins", factor: 1 },
 ].map((t) => ({ ...t, factorBase: t.factor }));
