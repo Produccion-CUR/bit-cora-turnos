@@ -1319,6 +1319,34 @@ const CODIFICACION_POR_CLIENTE = {
   "Wooyang": { bolsa: "", caja: "" },
 };
 
+// La codificación de cada cliente está escrita con una fecha de EJEMPLO:
+// producción 22-jun-2026 → lote "6 173" (último dígito del año + día juliano)
+// y vencimiento 2 años después ("Jun 22 2028", "06/22/28", "22 Jun 28").
+// Esta función reemplaza esas partes con la fecha real del programa/turno.
+const MESES_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function codificacionParaFecha(texto, fecha) {
+  if (!texto || !fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return texto || "";
+  const [y, m, d] = fecha.split("-").map(Number);
+  const prod = new Date(Date.UTC(y, m - 1, d));
+  const juliano = Math.round((prod - Date.UTC(y, 0, 1)) / 86400000) + 1;
+  // Vencimiento: misma fecha 2 años después (29-feb → 28-feb).
+  const vY = y + 2;
+  const vD = Math.min(d, new Date(Date.UTC(vY, m, 0)).getUTCDate());
+  const p2 = (n) => String(n).padStart(2, "0");
+  const mes = MESES_EN[m - 1];
+  return String(texto)
+    .replace(/\b6 173\b/g, `${y % 10} ${String(juliano).padStart(3, "0")}`)
+    .replace(/\b173 6\b/g, `${String(juliano).padStart(3, "0")} ${y % 10}`)
+    .replace(/Jun(\s+)22(\s+)2028/g, `${mes}$1${p2(vD)}$2${vY}`)
+    .replace(/06\/22\/28/g, `${p2(m)}/${p2(vD)}/${String(vY).slice(2)}`)
+    .replace(/22 Jun 28/g, `${p2(vD)} ${mes} ${String(vY).slice(2)}`);
+}
+function codificacionDeSku(mat, fecha) {
+  const base = mat?.cliente ? CODIFICACION_POR_CLIENTE[mat.cliente] : null;
+  if (!base) return null;
+  return { bolsa: codificacionParaFecha(base.bolsa, fecha), caja: codificacionParaFecha(base.caja, fecha) };
+}
+
 // Tabla "Verificador de hora": código (1-12) que se usa en la codificación de bolsa/caja
 // para indicar en qué bloque horario de 2 horas se envasó el producto.
 const VERIFICADOR_HORA = [
@@ -1355,11 +1383,16 @@ function recalcularSkuNuevos() {
   SKU_NUEVOS = [...SKU_HOJA.filter((s) => !delApp.has(s.sku)), ...SKU_APP];
 }
 
+// Correcciones del Jefe a la especificación ("Editar especificación SKU",
+// clave "sku-overrides"). Se aplican en TODA la app, para que el Programa,
+// el Inicio de Envasado, Insumos y la Especificación muestren los mismos MTC.
+let SKU_OVERRIDES_MAP = {};
 function skuMaterial(sku) {
-  return SKU_MATERIALES.find((s) => s.sku === sku) || SKU_NUEVOS.find((s) => s.sku === sku) || null;
+  const base = SKU_MATERIALES.find((s) => s.sku === sku) || SKU_NUEVOS.find((s) => s.sku === sku) || null;
+  if (!base) return null;
+  const over = SKU_OVERRIDES_MAP[sku];
+  return over ? { ...base, ...over } : base;
 }
-// Nota: los overrides del Jefe se aplican dentro de los componentes via useSkuOverrides().getMat(sku).
-// La función skuMaterial() sigue apuntando al maestro original para cálculos de Insumos y SKU picker.
 
 // Para entradas del Programa de producción de Envasadora, `especie` guarda el
 // CÓDIGO DE SKU; para L1/L3/L4/L5, guarda el CÓDIGO DE PROCESO (no el nombre
@@ -2910,6 +2943,7 @@ function useSkuOverrides() {
   const overrideMap = useMemo(() => {
     const m = {};
     (overrides || []).forEach((o) => { if (o.sku) m[o.sku] = o; });
+    SKU_OVERRIDES_MAP = m;
     return m;
   }, [overrides]);
 
@@ -3111,7 +3145,8 @@ function EspecificacionScreen({ onBack }) {
   const { getMat } = useSkuOverrides();
   const [skuSel, setSkuSel] = useState("");
   const mat = skuSel ? getMat(skuSel) : null;
-  const cod = mat?.cliente ? CODIFICACION_POR_CLIENTE[mat.cliente] : null;
+  const [fechaCod, setFechaCod] = useState(today());
+  const cod = codificacionDeSku(mat, fechaCod);
 
   return (
     <div className="w-full max-w-2xl lg:max-w-4xl mx-auto pb-10">
@@ -3190,6 +3225,10 @@ function EspecificacionScreen({ onBack }) {
             {cod && (
               <Card title="Codificación">
                 <div className="grid grid-cols-1 gap-3">
+                  <div>
+                    <TextField label="Fecha de producción (programa)" type="date" value={fechaCod} onChange={setFechaCod} />
+                    <p className="text-[11px] text-slate-500 mt-1">El lote (año + día juliano) y la fecha de vencimiento (+2 años) se calculan con esta fecha.</p>
+                  </div>
                   <div>
                     <div className="text-xs text-slate-500 mb-1">Codificación bolsa</div>
                     <div className="font-mono text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 whitespace-pre-wrap">{cod.bolsa || "—"}</div>
@@ -4819,11 +4858,11 @@ function skuProducto(sku) {
   return found ? found[1] : "";
 }
 
-function CodificacionCard({ sku }) {
+function CodificacionCard({ sku, fecha }) {
   if (!sku) return null;
   const mat = skuMaterial(sku);
   if (!mat) return null;
-  const cod = mat?.cliente ? CODIFICACION_POR_CLIENTE[mat.cliente] : null;
+  const cod = codificacionDeSku(mat, fecha);
   return (
     <div className="border border-amber-300 bg-amber-50 rounded-lg p-3 space-y-2 text-sm">
       <p className="text-xs font-semibold text-amber-800 uppercase tracking-wide">Materiales y codificación — {sku}</p>
@@ -4863,7 +4902,7 @@ function CodificacionCard({ sku }) {
       </div>
       {cod ? (
         <div className="pt-2 border-t border-amber-300 space-y-2">
-          <p className="text-xs text-slate-500">Cliente: <span className="font-medium text-slate-800">{mat.cliente}</span></p>
+          <p className="text-xs text-slate-500">Cliente: <span className="font-medium text-slate-800">{mat.cliente}</span>{fecha && <> · Codificación para la producción del <span className="font-medium text-slate-800">{fmtFecha(fecha)}</span></>}</p>
           <div>
             <p className="text-xs text-slate-500">Codificación bolsa</p>
             <p className="text-xs text-slate-800 whitespace-pre-wrap font-mono bg-white rounded px-2 py-1 border border-amber-200">{cod.bolsa || "—"}</p>
@@ -5047,7 +5086,7 @@ function EnvasadoInicio({ values, setField, programaEntries, editingId }) {
                   onChange={(v) => setField("envasadora_sku", v)}
                   sugeridos={skusProgramadosTurno}
                 />
-                <CodificacionCard sku={values.envasadora_sku} />
+                <CodificacionCard sku={values.envasadora_sku} fecha={values.fecha} />
                 <div className="pt-2 border-t border-slate-300">
                   <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide mb-2">Dotación de Envasadora</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -5434,7 +5473,7 @@ function EnvasadoCierre({ values, setField, inicio, programaEntries }) {
             />
           </div>
           <div className="mb-3">
-            <CodificacionCard sku={values.envasadora_sku} />
+            <CodificacionCard sku={values.envasadora_sku} fecha={values.fecha} />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <NumField label="Cajas producidas" value={values.cajasProducidas} onChange={(v) => setField("cajasProducidas", v)} />
@@ -9693,6 +9732,13 @@ export default function App() {
   // re-render de App no pisa un SKU recién creado con una lista vieja.
   SKU_APP = SHARED_LIST_CACHE.get("sku-app")?.value ?? skuAppState ?? [];
   recalcularSkuNuevos();
+  const [skuOverridesState] = useSharedList("sku-overrides");
+  {
+    const lista = SHARED_LIST_CACHE.get("sku-overrides")?.value ?? skuOverridesState ?? [];
+    const m = {};
+    lista.forEach((o) => { if (o && o.sku) m[o.sku] = o; });
+    SKU_OVERRIDES_MAP = m;
+  }
   // Conversión "bandejas por pallet" editable desde el Google Sheet.
   const { items: procesosExtraApp } = useProcesosExtra();
   PROCESOS_EXTRA_MOD = procesosExtraApp || [];
