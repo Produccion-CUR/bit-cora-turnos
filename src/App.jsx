@@ -8839,8 +8839,62 @@ function armarPlanilla(datos, manual, desde) {
   return { fechas, tipos, grupos, total, man, secciones, envasado, lavado };
 }
 
-function TablaPlanilla({ datos, manual, desde, onDia, diaSel }) {
-  const P = useMemo(() => armarPlanilla(datos, manual, desde), [datos, manual, desde]);
+// Escala una tabla de ancho fijo para que quepa completa en el ancho disponible.
+function useAjusteAncho(dep) {
+  const wrapRef = useRef(null);
+  const tabRef = useRef(null);
+  const [esc, setEsc] = useState({ k: 1, h: null });
+  useEffect(() => {
+    const fit = () => {
+      const w = wrapRef.current?.clientWidth, t = tabRef.current;
+      if (!w || !t) return;
+      const k = Math.min(1, w / t.offsetWidth);
+      setEsc((prev) => (Math.abs(prev.k - k) < 0.001 && prev.h === t.offsetHeight * k ? prev : { k, h: t.offsetHeight * k }));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    if (wrapRef.current) ro.observe(wrapRef.current);
+    window.addEventListener("beforeprint", fit);
+    return () => { ro.disconnect(); window.removeEventListener("beforeprint", fit); };
+  }, [dep]);
+  return { wrapRef, tabRef, esc };
+}
+
+function TablaPlanilla(props) {
+  const P = useMemo(() => armarPlanilla(props.datos, props.manual, props.desde), [props.datos, props.manual, props.desde]);
+  return <TablaPlanillaDias P={conTotalSemana(P)} onDia={props.onDia} diaSel={props.diaSel} />;
+}
+
+// Agrega a la planilla una columna más, "TOT", con la suma de la semana de
+// cada fila. Así el Total semana se dibuja al lado del domingo con el mismo
+// formato que los días.
+const TOT = "TOT";
+function conTotalSemana(P) {
+  const F = P.fechas;
+  const sIA = (o) => F.reduce((a, f) => ({ ing: a.ing + (o?.[f]?.ing || 0), apr: a.apr + (o?.[f]?.apr || 0) }), { ing: 0, apr: 0 });
+  const tipos = P.tipos.map((t) => ({
+    ...t,
+    sub: { ...t.sub, [TOT]: sIA(t.sub) },
+    grupos: t.grupos.map((g) => ({
+      ...g,
+      sub: { ...g.sub, [TOT]: sIA(g.sub) },
+      rows: g.rows.map((r) => ({ ...r, dias: { ...r.dias, [TOT]: sIA(r.dias) } })),
+    })),
+  }));
+  const man = { ...P.man, [TOT]: { cargasTunel: F.reduce((a, f) => a + num(P.man[f]?.cargasTunel), 0) } };
+  const secciones = P.secciones.map((sec) => ({
+    ...sec,
+    valor: (f, e) => (f === TOT ? F.reduce((a, x) => a + sec.valor(x, e), 0) : sec.valor(f, e)),
+    total: (f) => (f === TOT ? F.reduce((a, x) => a + sec.total(x), 0) : sec.total(f)),
+  }));
+  const envasado = P.envasado.map((e) => ({ ...e, dias: { ...e.dias, [TOT]: {
+    plan: F.reduce((a, f) => a + e.dias[f].plan, 0), real: F.reduce((a, f) => a + e.dias[f].real, 0), hay: F.some((f) => e.dias[f].hay) } } }));
+  const lavado = P.lavado.map((e) => ({ ...e, dias: { ...e.dias, [TOT]: {
+    lav: Math.round(F.reduce((a, f) => a + e.dias[f].lav, 0) * 10) / 10, rot: Math.round(F.reduce((a, f) => a + e.dias[f].rot, 0) * 10) / 10, hay: F.some((f) => e.dias[f].hay) } } }));
+  return { ...P, dias: F, fechas: [...F, TOT], tipos, total: { ...P.total, [TOT]: sIA(P.total) }, man, secciones, envasado, lavado };
+}
+
+function TablaPlanillaDias({ P, onDia, diaSel }) {
   // La tabla tiene un ancho fijo y se escala para caber SIEMPRE completa en el
   // ancho disponible (sin barra de desplazamiento horizontal).
   const wrapRef = useRef(null);
@@ -8867,15 +8921,17 @@ function TablaPlanilla({ datos, manual, desde, onDia, diaSel }) {
   const nDias = P.fechas.length;
   return (
     <div ref={wrapRef} className="rep-planilla w-full overflow-hidden" style={{ height: esc.h ?? undefined }}>
-      <table ref={tabRef} className="text-[10px] leading-tight border-collapse" style={{ width: 1000, tableLayout: "fixed", transform: `scale(${esc.k})`, transformOrigin: "top left" }}>
+      <table ref={tabRef} className="text-[10px] leading-tight border-collapse" style={{ width: 154 + nDias * 3 * 41, tableLayout: "fixed", transform: `scale(${esc.k})`, transformOrigin: "top left" }}>
         <colgroup>
           <col style={{ width: 154 }} />
           {Array.from({ length: nDias * 3 }).map((_, i) => <col key={i} style={{ width: 41 }} />)}
         </colgroup>
         <thead>
           <tr>
-            <th className={`${th} sticky left-0 text-left`} rowSpan={2}>Semana {fmtCorto(P.fechas[0])} – {fmtCorto(P.fechas[nDias - 1])}</th>
-            {P.fechas.map((f, i) => (
+            <th className={`${th} sticky left-0 text-left`} rowSpan={2}>Semana {fmtCorto(P.fechas[0])} – {fmtCorto(P.dias ? P.dias[P.dias.length - 1] : P.fechas[nDias - 1])}</th>
+            {P.fechas.map((f, i) => f === TOT ? (
+              <th key={f} colSpan={3} className={`${th} bg-sky-300`}>Total semana</th>
+            ) : (
               <th key={f} colSpan={3} className={`${th} ${onDia ? "cursor-pointer hover:bg-sky-300" : ""} ${diaSel === f ? "bg-sky-400" : ""}`} onClick={onDia ? () => onDia(f) : undefined}>
                 {DIAS_PLANILLA[i]} <span className="font-normal text-slate-600">{fmtCorto(f)}</span>
               </th>
@@ -8944,7 +9000,7 @@ function TablaPlanilla({ datos, manual, desde, onDia, diaSel }) {
             <React.Fragment key={s.key}>
               <tr className="font-bold">
                 <td className={lab} style={bandaPlanilla(s.color)}>{s.titulo}</td>
-                {P.fechas.map((f) => <td key={f} colSpan={3} className={`${td} text-center font-normal`} style={bandaPlanilla(s.color)}>{s.hora ? (P.man[f]?.frescaHora || "") : ""}</td>)}
+                {P.fechas.map((f) => <td key={f} colSpan={3} className={`${td} text-center font-normal`} style={bandaPlanilla(s.color)}>{s.hora && f !== TOT ? (P.man[f]?.frescaHora || "") : ""}</td>)}
               </tr>
               {s.esps.map((e) => (
                 <tr key={e}>
