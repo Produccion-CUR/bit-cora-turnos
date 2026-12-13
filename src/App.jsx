@@ -4636,6 +4636,7 @@ const KG_OBTENIDOS = [
   { key: "jugo",  label: "Kg Jugo" },
   { key: "crumble", label: "Kg Crumble" },
   { key: "verde", label: "Kg Arándano Verde" },
+  { key: "descarte", label: "Kg Descarte" },
 ];
 const kgObtenidosTotal = (values, lineaKey, slot) =>
   KG_OBTENIDOS.reduce((a, o) => a + num(values[`kg_${lineaKey}_e${slot}_${o.key}`]), 0);
