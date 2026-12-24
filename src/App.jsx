@@ -313,6 +313,40 @@ function fetchSharedListKey(key) {
   return p;
 }
 
+// Lee la versión ACTUAL de una lista directo del servidor (sin caché).
+// Devuelve null si no se pudo leer (sin señal / servidor no respondió).
+async function leerListaFresca(key) {
+  try {
+    const raw = CLAVES_NO_AGRUPABLES.has(key)
+      ? (await window.storage.get(key, true))?.value
+      : (await window.storage.getMany([key]))?.[key];
+    if (raw === undefined) return null;
+    const val = raw ? JSON.parse(raw) : [];
+    return Array.isArray(val) ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+// Une lo que hay en el servidor con el cambio hecho en esta pantalla:
+// - se quitan los registros que esta pantalla eliminó,
+// - se agregan/reemplazan los que esta pantalla creó o editó (al final, para
+//   que el último sea el recién guardado),
+// - todo lo demás (lo que guardaron otros celulares entre medio) se conserva.
+const conId = (lista) => Array.isArray(lista) && lista.every((x) => x && typeof x === "object" && x.id !== undefined && x.id !== null);
+function fusionarConServidor(servidor, antes, nuevos) {
+  const idDe = (x) => String(x.id);
+  const mapAntes = new Map(antes.map((x) => [idDe(x), JSON.stringify(x)]));
+  const idsNuevos = new Set(nuevos.map(idDe));
+  const borrados = new Set(antes.map(idDe).filter((id) => !idsNuevos.has(id)));
+  const cambiados = nuevos.filter((x) => mapAntes.get(idDe(x)) !== JSON.stringify(x));
+  const idsCambiados = new Set(cambiados.map(idDe));
+  return [
+    ...servidor.filter((x) => !borrados.has(idDe(x)) && !idsCambiados.has(idDe(x))),
+    ...cambiados,
+  ];
+}
+
 function useSharedList(key) {
   const cachedEntry = SHARED_LIST_CACHE.get(key);
   const [items, setItems] = useState(cachedEntry ? cachedEntry.value : []);
@@ -346,8 +380,25 @@ function useSharedList(key) {
   // Devuelve true/false según si realmente se guardó en el almacenamiento persistente.
   // El estado local (items) se actualiza igual, para que la pantalla refleje el cambio
   // aunque la sincronización falle (y el usuario pueda reintentar sin perder lo escrito).
-  const save = async (newItems) => {
+  const save = async (cambioLocal) => {
+    const antes = items;
+    let newItems = cambioLocal;
     setItems(newItems);
+    // Antes de guardar se trae la versión actual del servidor y se le aplica
+    // SOLO el cambio de esta pantalla. Así no se pisa lo que otro celular
+    // guardó mientras esta pantalla estaba abierta (p. ej. en el cambio de
+    // turno), ni se borra todo si la lista no alcanzó a cargar por mala señal.
+    if (conId(newItems) && conId(antes)) {
+      const fresca = await leerListaFresca(key);
+      if (fresca === null) {
+        setError("No se pudo confirmar con el servidor (sin señal o no respondió). Tu cambio sigue en esta pantalla: vuelve a presionar Guardar en unos segundos.");
+        return false;
+      }
+      if (conId(fresca)) {
+        newItems = fusionarConServidor(fresca, antes, newItems);
+        setItems(newItems);
+      }
+    }
     // Actualiza también la caché compartida para que cualquier otra pantalla
     // que pida esta misma key (aunque sea otro componente) vea el cambio
     // de inmediato, sin tener que esperar a que venza el TTL.
@@ -9784,14 +9835,40 @@ export default function App() {
   // Sheet (si hay conexión configurada). Se actualiza el registro a nivel de
   // módulo ANTES de que rendericen los hijos, para que skuMaterial()/SkuPicker
   // ya los vean disponibles en este mismo render.
-  const [skuNuevos] = useSharedList("sku-nuevos");
-  const [skuAppState] = useSharedList("sku-app");
+  const [skuNuevos, , cargandoSkuHoja] = useSharedList("sku-nuevos");
+  const [skuAppState, , cargandoSkuApp] = useSharedList("sku-app");
   SKU_HOJA = skuNuevos || [];
   // La caché compartida se actualiza al guardar desde el editor, así un
   // re-render de App no pisa un SKU recién creado con una lista vieja.
   SKU_APP = SHARED_LIST_CACHE.get("sku-app")?.value ?? skuAppState ?? [];
   recalcularSkuNuevos();
-  const [skuOverridesState] = useSharedList("sku-overrides");
+  const [skuOverridesState, , cargandoSkuOver] = useSharedList("sku-overrides");
+  // Envía al Sheet la lista COMPLETA de SKU con sus datos vigentes (lista de
+  // la app + nuevos + correcciones del Jefe), para la pestaña "SKU Envasado -
+  // Vista completa". Solo se envía cuando cambió (huella guardada en este
+  // dispositivo), así no se repite en cada apertura de la app.
+  useEffect(() => {
+    if (cargandoSkuHoja || cargandoSkuApp || cargandoSkuOver) return;
+    const t = setTimeout(() => {
+      const origen = (sku) =>
+        SKU_APP.some((x) => x.sku === sku) ? "Creado en la app"
+          : SKU_HOJA.some((x) => x.sku === sku) ? "Nuevo (pestaña SKU Envasado)" : "Lista de la app";
+      const codigos = [...new Set([...SKU_MATERIALES.map((x) => x.sku), ...SKU_NUEVOS.map((x) => x.sku)])];
+      const lista = codigos.map((sku) => {
+        const m = skuMaterial(sku) || { sku };
+        return { ...m, origen: origen(sku), corregido: SKU_OVERRIDES_MAP[sku] ? "Sí" : "No" };
+      });
+      const json = JSON.stringify(lista);
+      let h = 0;
+      for (let i = 0; i < json.length; i++) h = (h * 31 + json.charCodeAt(i)) | 0;
+      const huella = String(h) + ":" + json.length;
+      try { if (localStorage.getItem("bitacora_sku-vista-huella") === huella) return; } catch {}
+      Promise.resolve(window.storage?.set?.("sku-vista-completa", json, true)).then((res) => {
+        if (res && !res.syncError) { try { localStorage.setItem("bitacora_sku-vista-huella", huella); } catch {} }
+      }).catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [cargandoSkuHoja, cargandoSkuApp, cargandoSkuOver, skuNuevos, skuAppState, skuOverridesState]);
   {
     const lista = SHARED_LIST_CACHE.get("sku-overrides")?.value ?? skuOverridesState ?? [];
     const m = {};
