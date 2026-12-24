@@ -3038,6 +3038,20 @@ const CAMPOS_SKU = [
   { key: "slipSheet",     label: "Slip Sheet",            tipo: "text"  },
 ];
 
+// Receta (ingredientes y % por bolsa) de un SKU: la corregida por el Jefe en
+// "Editar especificación SKU" (override "receta"), o la del maestro
+// (RECETA_SKU, desde Receta.xlsx). Devuelve [{ ing, pct }] con pct en %.
+function recetaBase(sku) {
+  return (RECETA_SKU[sku] || []).map(([ing, prop]) => ({ ing, pct: Math.round(prop * 100 * 100) / 100 }));
+}
+function recetaDe(sku) {
+  const over = SKU_OVERRIDES_MAP[sku]?.receta;
+  if (Array.isArray(over)) return over.map((r) => ({ ing: r.ing, pct: num(r.pct) }));
+  return recetaBase(sku);
+}
+const INGREDIENTES_CONOCIDOS = [...new Set(Object.values(RECETA_SKU).flat().map(([ing]) => ing))].sort();
+const textoReceta = (rec) => (rec || []).map((r) => `${fmtNum(num(r.pct), 2)}% ${r.ing}`).join(" + ");
+
 // ---------------------------------------------------------------------------
 // ESPECIFICACIÓN — Vista de consulta (Envasado portal, solo lectura)
 // ---------------------------------------------------------------------------
@@ -3083,7 +3097,7 @@ function NecesidadesDiaCard({ getMat }) {
       const bxc = num(mat.bolsasXCaja);
       const kgCaja = num(mat.kgXCaja);
       const kgProd = cajas * kgCaja;
-      const receta = (RECETA_SKU[sku] || []).map(([ing, prop]) => ({ ing, pct: prop * 100, kg: kgProd * prop }));
+      const receta = recetaDe(sku).map(({ ing, pct }) => ({ ing, pct, kg: kgProd * pct / 100 }));
       return {
         sku, producto: mat.producto, cajas, bolsas: bxc > 0 ? Math.ceil(cajas * bxc) : 0, bxc,
         pallets: num(mat.cajasXPallet) > 0 ? cajas / num(mat.cajasXPallet) : 0,
@@ -3273,6 +3287,19 @@ function EspecificacionScreen({ onBack }) {
               )}
             </Card>
 
+            {recetaDe(skuSel).length > 0 && (
+              <Card title="Receta (ingredientes por bolsa)">
+                <div className="divide-y divide-slate-100">
+                  {recetaDe(skuSel).map((r) => (
+                    <div key={r.ing} className="flex items-center justify-between py-1.5 text-sm">
+                      <span className="text-slate-800">{r.ing}</span>
+                      <span className="font-semibold text-slate-900">{fmtNum(r.pct, 2)}%</span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
             {cod && (
               <Card title="Codificación">
                 <div className="grid grid-cols-1 gap-3">
@@ -3309,6 +3336,7 @@ function EspecificacionEditScreen({ onBack }) {
   const { getMat, guardarOverride, resetOverride, tieneOverride, loading } = useSkuOverrides();
   const [skuSel,  setSkuSel]  = useState("");
   const [campos,  setCampos]  = useState({});
+  const [receta,  setReceta]  = useState([]);
   const [dirty,   setDirty]   = useState(false);
   const [toast,   setToast]   = useState(null);
 
@@ -3366,10 +3394,12 @@ function EspecificacionEditScreen({ onBack }) {
       const c = {};
       CAMPOS_SKU.forEach(({ key }) => { c[key] = matFull[key] ?? ""; });
       setCampos(c);
+      setReceta(recetaDe(skuSel).map((r) => ({ ing: r.ing, pct: String(r.pct) })));
       setDirty(false);
       setToast(null);
     } else {
       setCampos({});
+      setReceta([]);
     }
   }, [skuSel, matFull?.sku]);
 
@@ -3378,13 +3408,25 @@ function EspecificacionEditScreen({ onBack }) {
     setDirty(true);
   };
 
+  const recetaLimpia = receta
+    .map((r) => ({ ing: String(r.ing || "").trim().toUpperCase(), pct: num(r.pct) }))
+    .filter((r) => r.ing);
+  const sumaReceta = Math.round(recetaLimpia.reduce((a, r) => a + r.pct, 0) * 100) / 100;
+  const recetaCambiada = JSON.stringify(recetaLimpia) !== JSON.stringify(recetaBase(skuSel).map((r) => ({ ing: r.ing, pct: r.pct })));
+  const setFilaReceta = (i, campo, val) => { setReceta((p) => p.map((r, j) => (j === i ? { ...r, [campo]: val } : r))); setDirty(true); };
+
   const guardar = async () => {
     if (!skuSel) return;
+    if (recetaLimpia.length && Math.abs(sumaReceta - 100) > 0.01) {
+      setToast({ kind: "error", message: `Los ingredientes suman ${fmtNum(sumaReceta, 2)}%. Deben sumar 100%.` });
+      return;
+    }
     // Solo guarda los campos que difieren del maestro base
     const diff = {};
     CAMPOS_SKU.forEach(({ key }) => {
       if (String(campos[key] ?? "") !== String(matBase?.[key] ?? "")) diff[key] = campos[key];
     });
+    if (recetaCambiada) diff.receta = recetaLimpia;
     const ok = await guardarOverride(skuSel, diff);
     setToast({ kind: ok ? "ok" : "error", message: ok ? "Especificación guardada." : "No se pudo guardar." });
     if (ok) setDirty(false);
@@ -3397,6 +3439,7 @@ function EspecificacionEditScreen({ onBack }) {
       const c = {};
       CAMPOS_SKU.forEach(({ key }) => { c[key] = matBase[key] ?? ""; });
       setCampos(c);
+      setReceta(recetaBase(skuSel).map((r) => ({ ing: r.ing, pct: String(r.pct) })));
       setDirty(false);
     }
     setToast({ kind: ok ? "ok" : "error", message: ok ? "Restaurado al maestro original." : "No se pudo restaurar." });
@@ -3516,6 +3559,41 @@ function EspecificacionEditScreen({ onBack }) {
                     </div>
                   ))}
                 </div>
+              )}
+            </Card>
+
+            <Card title="Receta (ingredientes por bolsa)">
+              <p className="text-xs text-slate-500 mb-2">
+                Ingrediente y % de cada uno en la bolsa. Ej.: T5-12-0351 = 100% arándano. Deben sumar 100%.
+                {recetaCambiada && <span className="ml-1.5 text-amber-600 font-semibold">✎ modificada</span>}
+              </p>
+              <datalist id="ingredientes-conocidos">
+                {INGREDIENTES_CONOCIDOS.map((i) => <option key={i} value={i} />)}
+              </datalist>
+              <div className="space-y-2">
+                {receta.map((r, i) => (
+                  <div key={i} className="grid grid-cols-[minmax(0,1fr)_88px_32px] gap-2 items-center">
+                    <input list="ingredientes-conocidos" className={inputBase} placeholder="Ingrediente…" value={r.ing}
+                      onChange={(e) => setFilaReceta(i, "ing", e.target.value)} />
+                    <div className="relative">
+                      <input type="text" inputMode="decimal" className={inputBase + " pr-6 text-right"} placeholder="0" value={r.pct}
+                        onChange={(e) => setFilaReceta(i, "pct", e.target.value)} />
+                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-500">%</span>
+                    </div>
+                    <button onClick={() => { setReceta((p) => p.filter((_, j) => j !== i)); setDirty(true); }}
+                      className="text-red-500 hover:text-red-700 flex justify-center" aria-label="Quitar ingrediente"><Trash2 size={15} /></button>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between mt-3">
+                <button onClick={() => { setReceta((p) => [...p, { ing: "", pct: "" }]); setDirty(true); }}
+                  className="text-sm font-semibold text-amber-700 flex items-center gap-1"><Plus size={15} /> Agregar ingrediente</button>
+                <span className={`text-sm font-semibold ${recetaLimpia.length && Math.abs(sumaReceta - 100) > 0.01 ? "text-red-600" : "text-slate-700"}`}>
+                  Total: {fmtNum(sumaReceta, 2)}%
+                </span>
+              </div>
+              {recetaBase(skuSel).length > 0 && recetaCambiada && (
+                <p className="text-xs text-slate-400 mt-1">Original: {textoReceta(recetaBase(skuSel))}</p>
               )}
             </Card>
 
@@ -9856,7 +9934,7 @@ export default function App() {
       const codigos = [...new Set([...SKU_MATERIALES.map((x) => x.sku), ...SKU_NUEVOS.map((x) => x.sku)])];
       const lista = codigos.map((sku) => {
         const m = skuMaterial(sku) || { sku };
-        return { ...m, origen: origen(sku), corregido: SKU_OVERRIDES_MAP[sku] ? "Sí" : "No" };
+        return { ...m, receta: textoReceta(recetaDe(sku)), origen: origen(sku), corregido: SKU_OVERRIDES_MAP[sku] ? "Sí" : "No" };
       });
       const json = JSON.stringify(lista);
       let h = 0;
