@@ -859,6 +859,9 @@ const LINEA_PROCESOS = {
     ["SUNSHINE BLACKBERRIES 1*30LBS",   "MORA CONV"],
     ["BOYSENBERRY IQF 30 LB",           "MORA CONV"],
   ],
+  // Línea 2: sin procesos de base todavía; se agregan desde "Procesos y
+  // especies" en la app o en la pestaña del Google Sheet.
+  L2: [],
   L3: [
     // Mora (Blackberry)
     ["MORA CONV IQF",                   "MORA CONV"],
@@ -947,6 +950,7 @@ const LINEA_PROCESOS = {
 // listado de "Línea Manual" como aproximación — ajustar si corresponde.
 const LINEAS_SELECCION = [
   { key: "linea1", label: "Línea 1", procesos: LINEA_PROCESOS.L1 },
+  { key: "linea2", label: "Línea 2", procesos: LINEA_PROCESOS.L2 },
   { key: "linea3", label: "Línea 3", procesos: LINEA_PROCESOS.L3 },
   { key: "linea4", label: "Línea 4", procesos: LINEA_PROCESOS.L4 },
   { key: "linea5", label: "Línea 5", procesos: LINEA_PROCESOS.LINEA_MANUAL },
@@ -1712,6 +1716,7 @@ function whatsappShareUrl(text) {
 // la lista de especies disponibles y la unidad en que se planifica la cantidad.
 const PROGRAMA_LINEAS = [
   { key: "linea1",    label: "Línea 1",      procesos: LINEA_PROCESOS.L1,          especies: ["LAVADO", ...especiesUnicas(LINEA_PROCESOS.L1)],          unidad: "Kg",    color: "rose",    categoriaInsumo: "seleccion" },
+  { key: "linea2",    label: "Línea 2",      procesos: LINEA_PROCESOS.L2,          especies: ["LAVADO", ...especiesUnicas(LINEA_PROCESOS.L2)],          unidad: "Kg",    color: "cyan",    categoriaInsumo: "seleccion" },
   { key: "linea3",    label: "Línea 3",      procesos: LINEA_PROCESOS.L3,          especies: ["LAVADO", ...especiesUnicas(LINEA_PROCESOS.L3)],          unidad: "Kg",    color: "emerald", categoriaInsumo: "seleccion" },
   { key: "linea4",    label: "Línea 4",      procesos: LINEA_PROCESOS.L4,          especies: ["LAVADO", ...especiesUnicas(LINEA_PROCESOS.L4)],          unidad: "Kg",    color: "sky",     categoriaInsumo: "seleccion" },
   { key: "linea5",    label: "Línea 5",      procesos: LINEA_PROCESOS.LINEA_MANUAL, especies: ["LAVADO", ...especiesUnicas(LINEA_PROCESOS.LINEA_MANUAL)], unidad: "Kg",    color: "violet",  categoriaInsumo: "envasado" },
@@ -1759,6 +1764,7 @@ const PROGRAMA_COLOR_CLASSES = {
 //   linea5, envasadora      -> Envasado  (MATERIALES_ENVASADO, unidad Cajas)
 const LINEA_AREA_MATERIALES = {
   linea1: { areaKey: "seleccion", materiales: MATERIALES_SELECCION },
+  linea2: { areaKey: "seleccion", materiales: MATERIALES_SELECCION },
   linea3: { areaKey: "seleccion", materiales: MATERIALES_SELECCION },
   linea4: { areaKey: "seleccion", materiales: MATERIALES_SELECCION },
   linea5: { areaKey: "envasado", materiales: MATERIALES_ENVASADO },
@@ -2334,7 +2340,7 @@ function InsumosConsumoScreen({ isJefe, onBack, areaFiltro, autor }) {
           const lk = p.lineaKey || p.linea;
           const cant = num(p.cantidad);
 
-          if (["linea1", "linea3", "linea4", "linea6"].includes(lk)) {
+          if (["linea1", "linea2", "linea3", "linea4", "linea6"].includes(lk)) {
             kgSeleccionTotal += cant;
             const especieNombre = (especieDisplay(p) || "").toUpperCase();
             const procesoCrudo = (p.especie || "").toUpperCase();
@@ -4660,7 +4666,7 @@ function SeleccionInicio({ values, setField, programaEntries, editingId }) {
         </div>
       </Card>
 
-      <ProgramaResumen entries={programaEntries.filter((e) => ["linea1", "linea3", "linea4", "linea5", "linea6"].includes(e.lineaKey))} fecha={values.fecha} horarios={horarios} />
+      <ProgramaResumen entries={programaEntries.filter((e) => ["linea1", "linea2", "linea3", "linea4", "linea5", "linea6"].includes(e.lineaKey))} fecha={values.fecha} horarios={horarios} />
 
       <Card title="Materiales piso planta" step={2}>
         {prevCierre ? (
@@ -6338,6 +6344,7 @@ function ProgramaProduccionScreen({ onBack }) {
 // ---------------------------------------------------------------------------
 const LINEAS_TODAS = [
   { key: "linea1", label: "Línea 1" },
+  { key: "linea2", label: "Línea 2" },
   { key: "linea3", label: "Línea 3" },
   { key: "linea4", label: "Línea 4" },
   { key: "linea5", label: "Línea 5" },
